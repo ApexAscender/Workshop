@@ -40,9 +40,10 @@ foreach ($summary in Get-ChildItem $Out -Filter *.json -File | Sort-Object Name)
     $entries += $entry
 }
 
-$json = ([ordered]@{ packs = $entries } | ConvertTo-Json -Depth 4) + "`n"
+# ConvertTo-Json ends lines the Windows way, the repository keeps them as \n
+$json = ([ordered]@{ packs = $entries } | ConvertTo-Json -Depth 4).Replace("`r`n", "`n") + "`n"
 $indexPath = Join-Path $root 'index.json'
-if ((Test-Path $indexPath) -and [IO.File]::ReadAllText($indexPath) -eq $json) {
+if ((Test-Path $indexPath) -and [IO.File]::ReadAllText($indexPath).Replace("`r`n", "`n") -eq $json) {
     Write-Host 'index.json is already up to date'
     return
 }
@@ -51,5 +52,6 @@ git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 git add index.json
 git commit -m 'Update the index'
+if ($LASTEXITCODE -ne 0) { throw "Couldn't commit the index" }
 git push
 if ($LASTEXITCODE -ne 0) { throw "Couldn't push the index" }
