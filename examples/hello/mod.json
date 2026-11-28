@@ -1,0 +1,9 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "description": "Answers /hello. About the smallest mod with code there is.",
+  "authors": "Workshop",
+  "api": 3,
+  "native": "hello.dll"
+}

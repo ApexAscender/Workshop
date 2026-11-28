@@ -1,0 +1,51 @@
+name: Packs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # Pull requests only get to read: the code in them is a stranger's until someone merges it
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Changed packs have new versions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./tools/check-versions.ps1 -Base origin/${{ github.base_ref }}
+      - name: Build
+        shell: pwsh
+        run: ./tools/build-all.ps1 -Out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packs
+          path: |
+            out/*.zip
+            out/examples/*.zip
+          if-no-files-found: ignore
+
+  publish:
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency: publish
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: ./tools/build-all.ps1 -Out out -Commit ${{ github.sha }}
+      - name: Release and update the index
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tools/publish.ps1 -Out out
