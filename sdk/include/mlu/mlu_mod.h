@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define MLU_API_VERSION 8
+#define MLU_API_VERSION 9
 
 #ifdef _WIN32
 #define MLU_EXPORT __declspec(dllexport)
@@ -89,7 +89,21 @@ typedef struct MluEntity MluEntity;
 /* Version 8. A hook narrows these to one screen by its name */
 #define MLU_EVENT_SCREEN_ACTION 24    /* data is the button's or text box's number, text the box's text */
 #define MLU_EVENT_SCREEN_CLOSED 25
-#define MLU_EVENT_COUNT 26
+/* Version 9. The client's run in the player's own game on its main thread, with its copy of the
+   world. A hook narrows the packet events to one channel */
+#define MLU_EVENT_CLIENT_TICK 26
+#define MLU_EVENT_KEY 27              /* data is add_key's number, amount 1 going down and 0 coming up */
+#define MLU_EVENT_PACKET 28           /* on the server, from the client of entity. text is the channel */
+#define MLU_EVENT_CLIENT_PACKET 29    /* on the client, from the server. text is the channel */
+/* entity is who shot it, other what it hit if anything, data the projectile's entity id and text
+   its name. A hook narrows it to one projectile, and returning 1 keeps it from doing any harm */
+#define MLU_EVENT_PROJECTILE_HIT 30
+/* A hook narrows these to one mod effect or enchantment, whose name is the text. data is the
+   effect's level from 0, every interval its file gives, or the enchantment's level on a hit */
+#define MLU_EVENT_EFFECT_TICK 31
+#define MLU_EVENT_ENCHANTED_HIT 32     /* entity hit other with an enchanted item it held */
+#define MLU_EVENT_ADVANCEMENT 33       /* entity made the advancement whose name is the text. A hook narrows it to one */
+#define MLU_EVENT_COUNT 34
 
 /* Fields an event doesn't use are 0 */
 typedef struct MluEvent
@@ -106,6 +120,9 @@ typedef struct MluEvent
 	float amount;      /* damage */
 	int64_t tick;
 	const char *text;  /* the command line without its slash */
+	/* Version 9 */
+	const void *bytes; /* a packet's */
+	int size;
 } MluEvent;
 
 typedef int (*MluHookFn)(const MluEvent *event, void *context);
@@ -139,6 +156,26 @@ typedef void (*MluBlockDrawFn)(MluTess *tess, int x, int y, int z, int data, voi
 typedef void (*MluMobDrawFn)(MluTess *tess, MluEntity *mob, float bob, void *context);
 
 typedef struct MluScreen MluScreen;
+
+/* Version 9. A block entity's tick, on the server thread */
+typedef void (*MluBlockTickFn)(MluWorld *world, int x, int y, int z, void *context);
+
+/* One argument of a command, in the order its usage gives them. Words in the usage aren't arguments */
+typedef struct MluArg
+{
+	const char *name;   /* as the usage names it */
+	int given;          /* 0 for an optional one left off, which leaves the rest 0 too */
+	int64_t whole;      /* an int, a bool as 0 or 1, a block's or item's id, a choice's place from 0 */
+	double number;      /* a number, or an int as one */
+	const char *text;   /* what was typed. A text argument is the rest of the line */
+	MluEntity *player;  /* for a player */
+	double x, y, z;     /* for a position, with ~ counted from whoever sent it */
+} MluArg;
+
+/* Return 1 when it worked. 0 tells the sender the command's usage */
+typedef int (*MluCommandFn)(MluEntity *sender, const MluArg *args, int count, void *context);
+
+#define MLU_COMMAND_OPS 1 /* only for players who may use cheats */
 
 typedef struct MluApi
 {
@@ -250,6 +287,74 @@ typedef struct MluApi
 	void (*hud_bar)(MluEntity *player, int id, int x, int y, int width, int height, float fill, uint32_t colour);
 	void (*hud_icon)(MluEntity *player, int id, int x, int y, int width, int height, const char *texture);
 	void (*hud_remove)(MluEntity *player, int id);
+
+	/* Version 9. A mod's own data by key, saved with the world: the world's, or an entity's. A player
+	   keeps theirs through death. get copies up to size bytes into out and returns the whole length,
+	   -1 for a key with nothing. Setting NULL takes a key away. A value is at most 2 MB. Every mod
+	   shares one set of keys, so start yours with your mod's id. World data is server side only */
+	int (*get_world_data)(MluWorld *world, const char *key, void *out, int size);
+	void (*set_world_data)(MluWorld *world, const char *key, const void *data, int size);
+	int (*get_entity_data)(MluEntity *entity, const char *key, void *out, int size);
+	void (*set_entity_data)(MluEntity *entity, const char *key, const void *data, int size);
+	/* A cube or model block whose file says "entity": true keeps data of its own the same way,
+	   saved with its chunk. Setting it sends it to the players who can see the block, so their
+	   game can read it too. The ticker runs every server tick for each of the block's entities */
+	int (*set_block_ticker)(const char *block, MluBlockTickFn tick, void *context);
+	int (*get_block_data)(MluWorld *world, int x, int y, int z, const char *key, void *out, int size);
+	/* 0 when there's no block entity there */
+	int (*set_block_data)(MluWorld *world, int x, int y, int z, const char *key, const void *data, int size);
+
+	/* The player's own game. NULL outside a game, or on a server with nobody playing on it */
+	MluWorld *(*client_world)(void);
+	MluEntity *(*client_player)(void);
+	/* A key for playing with, by its Windows virtual-key code, from MluModMain only. Returns the
+	   number its key events carry, -1 when it can't have one */
+	int (*add_key)(const char *name, int key);
+	/* Bytes from the client's code to the server's, and from the server to one player's client. The
+	   other side hears them as a packet event on that channel. At most 30000 bytes */
+	void (*send_to_server)(const char *channel, const void *data, int size);
+	void (*send_to_player)(MluEntity *player, const char *channel, const void *data, int size);
+	/* A vanilla particle by its name ("flame", "heart") or one from a mod's particles folder
+	   ("mod:spark"), count of them spread around x, y, z. From the server every player nearby sees
+	   them, from the client only that player */
+	void (*spawn_particles)(MluWorld *world, const char *name, double x, double y, double z, float spread, float speed, int count);
+	/* A compute shader over the whole screen, "mod:name" for shaders/name.spv in that mod, drawn on
+	   the client after the world and before the HUD until a mod changes it. NULL turns it off, and 0
+	   comes back when there's no such file. Its four values reach it as push constants. Vulkan only */
+	int (*set_screen_shader)(const char *name);
+	void (*set_shader_value)(int index, float value);
+	/* A mod projectile by name ("mod:bolt") from shooter toward x, y, z, on the server. Returns its
+	   entity id, 0 when it can't */
+	int (*shoot)(MluEntity *shooter, const char *projectile, double x, double y, double z);
+	/* An effect by name, the game's ("speed", "poison") or a mod's ("mod:frost"), for ticks at a
+	   level from 0, on the server */
+	int (*add_effect)(MluEntity *entity, const char *effect, int ticks, int level);
+	/* The effect's level plus one while the entity has it, 0 when it doesn't */
+	int (*effect_level)(MluEntity *entity, const char *effect);
+	/* An enchantment by name, the game's ("sharpness") or a mod's, on what the entity holds */
+	int (*enchant_level)(MluEntity *entity, const char *enchantment);
+	int (*enchant_held)(MluEntity *entity, const char *enchantment, int level);
+	/* A mod structure by name ("mod:hut") with its lowest north west corner at x, y, z, turned
+	   clockwise by quarter turns, and every piece it grows from its connectors. Server only */
+	int (*place_structure)(MluWorld *world, const char *structure, int x, int y, int z, int turns);
+	/* A loot table by name rolled into the chest or other container there, the same for the same
+	   seed. Returns the stacks it put in, -1 when there's no container or no such table */
+	int (*fill_chest)(MluWorld *world, int x, int y, int z, const char *table, int64_t seed);
+	/* Rolled onto the ground instead. Returns the stacks it dropped */
+	int (*drop_loot)(MluWorld *world, const char *table, double x, double y, double z, int64_t seed);
+	/* A slash command. usage lists its words and arguments: "grant <who:player> [count:int(1..64)]".
+	   An argument is <name:type>, or [name:type] for an optional one, which only others can follow.
+	   The types are int, int(low..high), number, bool, word, text (the rest of the line, last),
+	   player (a name, or @s for the sender), position (x y z, ~ for the sender's own), block, item
+	   and choice(a|b|c). One name can have several usages, tried in order. Returns 0 for a usage
+	   that doesn't read. Call it from MluModMain */
+	int (*add_command)(const char *name, const char *usage, int flags, MluCommandFn run, void *context);
+	/* An advancement by name ("mod:smelter"). grant makes it at once, whatever its criteria and
+	   parent, and returns 1 when it's new. revoke takes it and its progress away and returns 1 when
+	   the player had made it. Server only */
+	int (*grant_advancement)(MluEntity *player, const char *advancement);
+	int (*revoke_advancement)(MluEntity *player, const char *advancement);
+	int (*has_advancement)(MluEntity *player, const char *advancement);
 } MluApi;
 
 typedef int (*MluModMainFn)(const MluApi *api);
