@@ -1,7 +1,7 @@
 # Workshop
 
-Mods and texture packs for Legacy Unbound, made by players. The game's Workshop screen lists what's
-in `index.json` here and installs it with one click.
+Mods, texture packs and shader packs for Legacy Unbound, made by players. The game's Workshop screen
+lists what's in `index.json` here and installs it with one click.
 
 ## Adding a pack
 
@@ -42,6 +42,68 @@ To build a pack the way the Workshop will, on a PC with Visual Studio's C++ tool
 ```
 ./tools/build-pack.ps1 -Pack packs/lanterns -Out out
 ```
+
+## Shader packs
+
+A shader pack draws over the finished frame, before the HUD: colour grading, glow, haze, depth of
+field, outlines, anything that works on the picture. Players pick one in Customization > Shader Pack
+and set its options there. It needs the game's Vulkan renderer, and it draws with the path tracer on
+or off.
+
+Its folder has a `shaderpack.json` and its passes as GLSL in `src/`:
+
+```json
+{ "id": "evening", "name": "Evening", "version": "1.0.0", "authors": "Pip",
+  "description": "Warm light and haze in the distance.",
+  "passes": [
+    { "shader": "bright", "scale": 0.5 },
+    { "shader": "blur", "scale": 0.5 },
+    { "shader": "grade", "reads": ["blur"] }
+  ],
+  "options": [
+    { "id": "warmth", "name": "Warmth", "min": 0, "max": 1, "step": 0.05, "default": 0.5 },
+    { "id": "vignette", "name": "Vignette", "type": "toggle", "default": true }
+  ] }
+```
+
+Passes run in order, each once for every pixel of its own output, at its `scale` of the screen
+(0.125 to 1). A pass reads the one before it, the frame as it was before the pack, depth, the pack's
+own last frame and up to four earlier passes it names in `reads`. The last pass is what the player
+sees. Up to 16 passes and 32 options.
+
+Every pass starts the same way:
+
+```glsl
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mlu_shader.glsl"
+
+void main()
+{
+	ivec2 pixel;
+	vec2 uv;
+	if (!mluPixel(pixel, uv))
+		return;
+	vec3 colour = texture(mluColor, uv).rgb;
+	mluWrite(pixel, vec4(colour * vec3(1.0, 0.9, 0.8), 1.0));
+}
+```
+
+`sdk/include/mlu/mlu_shader.glsl` says what each input holds: the camera, the eye, the sun, the time
+of day, the weather, fog, whether the player is under water, and `mluOption(i)` for the options in
+the order `shaderpack.json` lists them. `mluViewPosition`, `mluWorldPosition` and `mluDistance` turn
+depth into a place, and `mluIsSky` says when there's nothing there.
+
+Like a mod's DLL, a shader pack's SPIR-V is built here from `src/`, with
+`glslangValidator -V -I sdk/include/mlu`, and a pack that brings its own `shaders/` is refused. The
+game refuses a shader pack holding anything but json, SPIR-V, pictures and text, so a shader pack
+can't carry code that runs on the PC. `examples/evening` is a complete one.
+
+To try one while writing it, build it the Workshop's way and copy what lands in
+`out/stage/<id>` into the game's `shaderpacks` folder. The game loads a pack again whenever its files
+change, so a rebuild shows up straight away. `MinecraftClient.exe -shadercheck shaderpacks` prints
+what the game thinks is wrong with each one. Building needs `glslangValidator` from the Vulkan SDK,
+or set `GLSLANG` to one.
 
 ## Versions
 
