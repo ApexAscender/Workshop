@@ -5,6 +5,9 @@
 # A mod whose mod.json names a DLL gets it compiled here from src/, the same way for every mod:
 # each .c and .cpp file in src/ against sdk/include, and nothing else. There's no way to run a
 # build script of your own, and no way to ship a DLL you built yourself.
+#
+# A shader pack's passes are built the same way: each .comp in src/ becomes shaders/<name>.spv,
+# against sdk/include/mlu, and a pack that brings its own SPIR-V is refused.
 
 param(
     [Parameter(Mandatory = $true)] [string] $Pack,
@@ -36,19 +39,36 @@ function Use-Msvc {
     }
 }
 
+# GLSLANG wins, which is how the Workshop's own machines point at the copy get-glslang.ps1 checked
+function Find-Glslang {
+    if ($env:GLSLANG -and (Test-Path $env:GLSLANG)) { return $env:GLSLANG }
+    $onPath = Get-Command glslangValidator.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    if ($env:VULKAN_SDK -and (Test-Path (Join-Path $env:VULKAN_SDK 'Bin\glslangValidator.exe'))) {
+        return Join-Path $env:VULKAN_SDK 'Bin\glslangValidator.exe'
+    }
+    $installed = Get-ChildItem 'C:\VulkanSDK\*\Bin\glslangValidator.exe' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending
+    if ($installed) { return $installed[0].FullName }
+    throw 'No glslang here: install the Vulkan SDK, or set GLSLANG to a glslangValidator.exe'
+}
+
 if ($id -notmatch '^[a-z0-9_-]{1,32}$') { throw "$id`: a pack's folder is its id, lower case letters, digits, _ and - only" }
 
 $modJson = Join-Path $pack 'mod.json'
 $packJson = Join-Path $pack 'pack.json'
+$shaderJson = Join-Path $pack 'shaderpack.json'
 if (Test-Path $modJson) {
     $info = Read-Json $modJson
     $kind = 'mod'
     if ($info.kind -eq 'expansion') { throw "$id`: expansions come from the Marketplace, not the Workshop" }
+} elseif (Test-Path $shaderJson) {
+    $info = Read-Json $shaderJson
+    $kind = 'shaderpack'
 } elseif (Test-Path $packJson) {
     $info = Read-Json $packJson
     $kind = 'texturepack'
 } else {
-    throw "$id has neither mod.json nor pack.json"
+    throw "$id has none of mod.json, pack.json or shaderpack.json"
 }
 if ($info.id -ne $id) { throw "$id`: its json says the id is '$($info.id)', it has to be the folder's name" }
 if (-not $info.version) { throw "$id has no version" }
@@ -84,6 +104,27 @@ if ($kind -eq 'mod' -and $info.native) {
         "/Fe$(Join-Path $stage $dll)" $sources.FullName /link /Brepro /INCREMENTAL:NO /DEBUG:NONE "/IMPLIB:$objects\$id.lib"
     if ($LASTEXITCODE -ne 0) { throw "$id didn't compile" }
     $dllHash = (Get-FileHash (Join-Path $stage $dll) -Algorithm SHA256).Hash.ToLower()
+}
+
+if ($kind -eq 'shaderpack') {
+    $sourceFolder = Join-Path $pack 'src'
+    $sources = @()
+    if (Test-Path $sourceFolder) { $sources = @(Get-ChildItem $sourceFolder -File -Filter *.comp | Sort-Object Name) }
+    if ($sources.Count -eq 0) { throw "$id is a shader pack with no .comp files in src" }
+    if (Test-Path (Join-Path $pack 'shaders')) { throw "$id`: shaders\ is built here from src, leave it out of the pack" }
+
+    $glslang = Find-Glslang
+    $shaders = Join-Path $stage 'shaders'
+    New-Item -ItemType Directory -Path $shaders -Force | Out-Null
+    foreach ($source in $sources) {
+        & $glslang -V "-I$(Join-Path $root 'sdk\include\mlu')" "-I$sourceFolder" -o (Join-Path $shaders "$($source.BaseName).spv") $source.FullName
+        if ($LASTEXITCODE -ne 0) { throw "$id`: $($source.Name) didn't compile" }
+    }
+    # The game refuses anything else in a shader pack, so the Workshop never releases one it would
+    $allowed = '.json', '.spv', '.png', '.txt', '.md'
+    Get-ChildItem $stage -Recurse -File | ForEach-Object {
+        if ($allowed -notcontains $_.Extension.ToLower()) { throw "$id`: $($_.Name) isn't something a shader pack can have" }
+    }
 }
 
 # Stored, sorted and all dated the same, so a rebuild is the same zip
