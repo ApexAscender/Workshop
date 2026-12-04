@@ -1,0 +1,25 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mlu_shader.glsl"
+
+// A soft 5 by 5 blur of the bright pass
+void main()
+{
+	ivec2 pixel;
+	vec2 uv;
+	if (!mluPixel(pixel, uv))
+		return;
+	vec2 step = 1.5 / vec2(imageSize(mluOut));
+	vec3 sum = vec3(0.0);
+	float weight = 0.0;
+	for (int y = -2; y <= 2; y++)
+	{
+		for (int x = -2; x <= 2; x++)
+		{
+			float w = exp(-float(x * x + y * y) / 4.0);
+			sum += texture(mluColor, uv + vec2(x, y) * step).rgb * w;
+			weight += w;
+		}
+	}
+	mluWrite(pixel, vec4(sum / weight, 1.0));
+}

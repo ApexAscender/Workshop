@@ -1,0 +1,18 @@
+{
+  "id": "evening",
+  "name": "Evening",
+  "version": "1.0.0",
+  "description": "Warm light, a soft glow round bright things, haze in the distance and darker corners.",
+  "authors": "Workshop",
+  "passes": [
+    { "shader": "bright", "scale": 0.5 },
+    { "shader": "blur", "scale": 0.5 },
+    { "shader": "grade", "reads": ["blur"] }
+  ],
+  "options": [
+    { "id": "warmth", "name": "Warmth", "description": "How orange the light gets.", "min": 0, "max": 1, "step": 0.05, "default": 0.5 },
+    { "id": "glow", "name": "Glow", "description": "How far bright things bleed.", "min": 0, "max": 2, "step": 0.1, "default": 0.8 },
+    { "id": "haze", "name": "Haze", "description": "How thick the air gets far away.", "min": 0, "max": 1, "step": 0.05, "default": 0.3 },
+    { "id": "vignette", "name": "Vignette", "description": "Darker corners.", "type": "toggle", "default": true }
+  ]
+}

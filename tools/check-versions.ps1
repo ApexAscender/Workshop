@@ -11,6 +11,7 @@ $stale = @()
 foreach ($id in $changed) {
     $folder = Join-Path $root "packs\$id"
     $json = Join-Path $folder 'mod.json'
+    if (-not (Test-Path $json)) { $json = Join-Path $folder 'shaderpack.json' }
     if (-not (Test-Path $json)) { $json = Join-Path $folder 'pack.json' }
     # A pack that's gone, or has no json, is the build's problem to report
     if (-not (Test-Path $json)) { continue }

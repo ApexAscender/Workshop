@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mlu_shader.glsl"
+
+// Only what's brighter than most of the frame, at half size
+void main()
+{
+	ivec2 pixel;
+	vec2 uv;
+	if (!mluPixel(pixel, uv))
+		return;
+	vec3 colour = texture(mluColor, uv).rgb;
+	float brightness = max(colour.r, max(colour.g, colour.b));
+	mluWrite(pixel, vec4(colour * smoothstep(0.65, 1.0, brightness), 1.0));
+}
